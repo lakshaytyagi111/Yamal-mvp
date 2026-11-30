@@ -1,0 +1,81 @@
+openapi: 3.0.3
+info:
+  title: Yamal Follow-up API
+  version: 0.1.0
+servers:
+  - url: http://followup-service:4004
+paths:
+  /health:
+    get:
+      responses:
+        "200":
+          description: Service health
+          content:
+            application/json:
+              example: { status: ok, unit: followup-service, version: 0.1.0 }
+  /manifest:
+    get:
+      responses:
+        "200":
+          description: Unit manifest
+          content:
+            application/json:
+              example: { unit: followup-service, version: 0.1.0, basePath: /followups, capabilities: [followups, overdue, calendar-export] }
+  /followups:
+    get:
+      summary: List follow-ups
+      parameters:
+        - { in: query, name: status, schema: { type: string, enum: [pending, overdue, done] } }
+        - { in: query, name: customerId, schema: { type: string, maxLength: 100 } }
+      responses:
+        "200":
+          description: Follow-up list (overdue is computed, not stored)
+          content:
+            application/json:
+              example:
+                followups:
+                  - { id: 30000000-0000-4000-8000-000000000001, customer_id: 10000000-0000-4000-8000-000000000001, title: Check valve requirements, due_date: "2026-11-30", priority: High, status: Pending, overdue: false }
+    post:
+      summary: Create a follow-up
+      parameters:
+        - { in: header, name: Idempotency-Key, schema: { type: string, maxLength: 200 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customerId, title, dueDate]
+              properties:
+                customerId: { type: string }
+                title: { type: string, maxLength: 200 }
+                dueDate: { type: string, format: date }
+                priority: { type: string, enum: [Low, Normal, High] }
+            example: { customerId: 10000000-0000-4000-8000-000000000001, title: Call about the order, dueDate: "2026-12-07", priority: Normal }
+      responses:
+        "201":
+          description: Created follow-up
+          content:
+            application/json:
+              example:
+                followup: { id: 70000000-0000-4000-8000-000000000001, customer_id: 10000000-0000-4000-8000-000000000001, title: Call about the order, due_date: "2026-12-07", priority: Normal, status: Pending }
+  /followups/{id}/complete:
+    patch:
+      summary: Mark a pending follow-up done
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Completed follow-up }
+        "404": { description: Pending follow-up not found }
+  /followups/{id}/ics:
+    get:
+      summary: Download a calendar event
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: All-day iCalendar event containing title and customer
+          content:
+            text/calendar:
+              schema: { type: string }
+              example: "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"

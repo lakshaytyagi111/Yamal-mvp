@@ -1,0 +1,104 @@
+openapi: 3.0.3
+info:
+  title: Yamal Customer API
+  version: 0.1.0
+servers:
+  - url: http://customer-service:4002
+paths:
+  /health:
+    get:
+      responses:
+        "200":
+          description: Service health
+          content:
+            application/json:
+              example: { status: ok, unit: customer-service, version: 0.1.0 }
+  /manifest:
+    get:
+      responses:
+        "200":
+          description: Unit manifest
+          content:
+            application/json:
+              example: { unit: customer-service, version: 0.1.0, basePath: /customers, capabilities: [customers, search, matching] }
+  /customers:
+    get:
+      summary: List or search active customers
+      parameters:
+        - in: query
+          name: q
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: Customer list
+          content:
+            application/json:
+              example:
+                customers:
+                  - { id: 10000000-0000-4000-8000-000000000001, name: Rakesh, company: ABC Industries, phone: "+919876543210", archived: 0 }
+    post:
+      summary: Create a customer
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: false
+          schema: { type: string, maxLength: 200 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 120 }
+                company: { type: string, maxLength: 1000 }
+                phone: { type: string, maxLength: 1000 }
+                email: { type: string, maxLength: 1000 }
+                notes: { type: string, maxLength: 1000 }
+            example: { name: Rakesh, company: ABC Industries, phone: "+919876543210" }
+      responses:
+        "201":
+          description: Created customer
+          content:
+            application/json:
+              example:
+                customer: { id: 8fae53a5-79f8-44c8-8fee-932bbd992014, name: Rakesh, company: ABC Industries }
+  /customers/match:
+    post:
+      summary: Find likely customer matches
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                company: { type: string }
+                phone: { type: string }
+            example: { name: Rakesh, company: ABC Industries }
+      responses:
+        "200":
+          description: Scored candidates
+          content:
+            application/json:
+              example:
+                candidates:
+                  - { id: 10000000-0000-4000-8000-000000000001, name: Rakesh, company: ABC Industries, score: 1.0 }
+  /customers/{id}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+    get:
+      summary: Read a customer
+      responses:
+        "200": { description: Customer record }
+        "404": { description: Customer not found }
+    patch:
+      summary: Update customer details
+      responses:
+        "200": { description: Updated customer }
+    delete:
+      summary: Soft archive a customer
+      responses:
+        "204": { description: Customer archived }

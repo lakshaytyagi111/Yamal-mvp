@@ -1,0 +1,3053 @@
+# Yamal — Software Requirements Specification
+
+**Version:** Draft v0.1  
+**Date:** 30 November 2026  
+**Product:** Yamal  
+**Scope:** MVP only  
+**Context:** Scaler × Wispr Flow Hackathon, Round 2  
+**Product type:** Voice-first CRM for field sales teams in India
+
+---
+
+# 1. Purpose and Scope
+
+Yamal is a voice-first CRM that lets a salesperson update their CRM by speaking, dictating, or typing one natural sentence instead of filling out forms.
+
+The user can say something such as:
+
+> "Met Rakesh from ABC Industries, they need 500 units, follow up next Monday."
+
+Yamal extracts the relevant information, shows a short review card, and saves the information only after the user approves it.
+
+The MVP is designed as a collection of independently built, tested, and deployable units. These units are implemented as small services plus one web application so that multiple people or development agents can build them in parallel without depending on each other's source code.
+
+## MVP deployment requirements
+
+The application supports Windows 10/11 hosts using Docker Desktop with Linux containers enabled; the WSL 2 backend is recommended. Run Docker Compose commands from the repository root in PowerShell. The Docker images use Linux-based Node.js containers and do not require a host Linux installation.
+
+The application must:
+
+- Start using:
+
+```powershell
+docker compose up --build
+```
+
+- Be accessible at:
+
+```text
+http://localhost:3000
+```
+
+- Require no API keys.
+- Require no `.env` file for the default setup.
+- Work as a local demonstration from a fresh clone.
+- Use rule-based extraction in the MVP.
+- Allow users to type or use system-level dictation.
+- Save CRM information only after explicit user confirmation.
+
+The MVP is intentionally small. Features such as authentication, Google Calendar synchronization, WhatsApp reminders, Kanban boards, charts, LLM extraction, offline mode, and message brokers are outside this release.
+
+---
+
+# 1.1 MVP Product Direction
+
+Yamal replaces traditional CRM form filling with:
+
+```text
+Speak / Type
+      ↓
+Extract
+      ↓
+Review
+      ↓
+Approve
+      ↓
+Save
+```
+
+The primary interaction is a single natural-language capture.
+
+The application should not force the user to manually enter every CRM field.
+
+The system must also avoid silently inventing information. If the input does not contain a value, product, date, or other field, the system must leave that field empty or mark it as needing confirmation.
+
+---
+
+# 1.2 Definitions
+
+### Unit
+
+An independently built, tested, and deployable piece of the application.
+
+A unit may be:
+
+- a backend service, or
+- the web application.
+
+### Contract
+
+The OpenAPI definition plus example request and response payloads that define a unit's public interface.
+
+Units may depend on contracts, but must not depend directly on another unit's source code or database.
+
+### Review Card
+
+The confirmation interface shown after extraction and customer matching but before any CRM data is saved.
+
+### Gateway
+
+The only publicly exposed backend service. It serves the web application, routes API requests, aggregates Home data, and exposes system health and module information.
+
+### Data-owning service
+
+A service that owns its own SQLite database and is responsible for the data stored in that database.
+
+---
+
+# 2. Product Principles
+
+These principles are binding MVP requirements.
+
+## 2.1 Clean over complete
+
+Show the user only what is required at the current step.
+
+Additional information must be available through progressive disclosure such as **More details**.
+
+## 2.2 One primary action per screen
+
+Examples:
+
+- Home: Capture / Process
+- Review card: Save
+- List screens: Open an item
+- Follow-up: Complete
+- Deal: Change stage
+
+## 2.3 Five-field rule
+
+Any card, row detail, or form must show no more than five fields before an expander or **More details** section.
+
+## 2.4 Two-tap rule
+
+After the relevant screen is open:
+
+- Logging an interaction must take no more than two taps.
+- Completing a follow-up must take no more than two taps.
+- Changing a deal stage must take no more than two taps.
+
+## 2.5 Never save a guess
+
+Uncertain quantities, dates, and monetary values must be highlighted.
+
+The user must confirm or edit these fields before Save becomes available.
+
+## 2.6 Never invent data
+
+If a product, value, date, or other field is not present in the input, the system must not manufacture one.
+
+For example:
+
+```text
+"Rakesh ordered 500 units."
+```
+
+must not become:
+
+```text
+Product: Unknown Product
+Value: ₹50,000
+Delivery: Tomorrow
+```
+
+Instead, missing fields remain missing.
+
+## 2.7 Works without external dependencies
+
+The MVP must not require:
+
+- API keys
+- external AI APIs
+- Google Calendar
+- WhatsApp
+- external authentication
+- microphone permissions
+
+The capture text box must accept keyboard input and system-level dictation, including tools such as Wispr Flow.
+
+The browser Web Speech microphone is optional and must only appear when supported.
+
+## 2.8 Honest extraction labelling
+
+The MVP extraction engine is rule-based.
+
+It must be described as rule-based in the UI and README.
+
+It must not be represented as an LLM.
+
+---
+
+# 3. Architecture
+
+## 3.1 High-level architecture
+
+```text
+                         Browser
+                            |
+                            v
+                 +----------------------+
+                 |    Gateway :3000     |
+                 | Public entry point   |
+                 +----------+-----------+
+                            |
+             +--------------+--------------+
+             |              |              |
+             v              v              v
+      Extraction       Customer          Deal
+        :4001           :4002           :4003
+             |              |              |
+             +--------------+--------------+
+                            |
+                            v
+                       Follow-up
+                         :4004
+
+                            ^
+                            |
+                    Interaction
+                       :4005
+```
+
+More precisely:
+
+```text
+Browser
+   |
+   v
+Gateway :3000
+   |
+   +--> extraction-service :4001
+   |
+   +--> customer-service   :4002
+   |
+   +--> deal-service       :4003
+   |
+   +--> followup-service   :4004
+   |
+   +--> interaction-service:4005
+```
+
+Only the Gateway is exposed outside the Docker network.
+
+All other services are internal Docker services.
+
+---
+
+# 3.2 Data ownership
+
+Each data-owning service has its own SQLite database.
+
+```text
+customer-service
+    └── customer.sqlite
+
+deal-service
+    └── deal.sqlite
+
+followup-service
+    └── followup.sqlite
+
+interaction-service
+    └── interaction.sqlite
+```
+
+There is:
+
+- no shared database
+- no shared SQLite file
+- no cross-service SQL
+- no cross-service foreign keys
+
+Services communicate using IDs.
+
+For example:
+
+```json
+{
+  "customerId": "uuid-of-customer"
+}
+```
+
+The deal service does not query the customer database directly.
+
+---
+
+# 3.3 Communication
+
+All inter-service communication uses synchronous REST/JSON.
+
+The MVP does not use:
+
+- Kafka
+- RabbitMQ
+- Redis streams
+- event buses
+- message brokers
+
+The architecture deliberately remains simple.
+
+---
+
+# 3.4 Gateway responsibilities
+
+The Gateway:
+
+1. Serves the production-built web application.
+2. Routes `/api/...` requests to the correct service.
+3. Exposes system health.
+4. Exposes available module information.
+5. Aggregates data for the Home screen.
+
+The Gateway is the only publicly exposed port.
+
+---
+
+# 3.5 Technology Stack
+
+| Layer | Technology |
+|---|---|
+| Web | React |
+| Language | TypeScript |
+| Build | Vite |
+| Styling | Tailwind CSS |
+| Icons | Lucide |
+| Backend | Node.js |
+| HTTP | Express |
+| Backend language | TypeScript |
+| Database | SQLite |
+| SQLite library | better-sqlite3 |
+| API contracts | OpenAPI 3 YAML |
+| Generated types | TypeScript |
+| Testing | Vitest |
+| HTTP testing | Supertest |
+| Packaging | Docker |
+| Orchestration | Docker Compose |
+
+---
+
+# 4. Unit Catalogue
+
+| Unit | Port | Owns Data | Responsibility |
+|---|---:|---|---|
+| Gateway | 3000 | No | Serves web app, routes APIs, aggregates Home |
+| Web | Internal | No | React UI |
+| Extraction | 4001 | No | Extracts structured fields from text |
+| Customer | 4002 | Yes | Customers, search, matching |
+| Deal | 4003 | Yes | Deals and stage management |
+| Follow-up | 4004 | Yes | Follow-up tasks, overdue logic, `.ics` |
+| Interaction | 4005 | Yes | Interaction history and save orchestration |
+
+---
+
+# 4.1 Plug-and-play requirements
+
+Every unit must satisfy the following requirements.
+
+## Health endpoint
+
+```http
+GET /health
+```
+
+Example:
+
+```json
+{
+  "status": "ok",
+  "unit": "customer-service",
+  "version": "0.1.0"
+}
+```
+
+## Manifest endpoint
+
+```http
+GET /manifest
+```
+
+The manifest must expose:
+
+- unit name
+- version
+- API base path
+- capabilities
+
+The Gateway uses the manifest to determine which modules are available.
+
+## Contract
+
+Each unit must provide:
+
+```text
+contracts/<unit>.openapi.yaml
+```
+
+The contract must include example requests and responses.
+
+## Standalone operation
+
+A unit must be able to run independently:
+
+```powershell
+npm run dev
+```
+
+It must not require every other service to be running.
+
+When necessary:
+
+```text
+STUB_UPSTREAMS=true
+```
+
+can be used to provide contract-based upstream stubs.
+
+## Seed data
+
+Each data-owning service must seed demo data on first startup when its database is empty.
+
+Fixed IDs are defined in:
+
+```text
+contracts/seed-ids.md
+```
+
+These IDs must remain consistent across services.
+
+## Contract tests
+
+Every unit must pass its own contract tests before merging.
+
+If a contract changes:
+
+1. Version must be bumped.
+2. `CHANGELOG.md` must record the change.
+3. Dependent unit owners must be notified.
+
+## Fail soft
+
+If another service is unavailable, the unit must return a clear error.
+
+It must not crash the application.
+
+---
+
+# 4.2 UI module registry
+
+The web application contains a module registry.
+
+Modules include:
+
+- Customers
+- Deals
+- Follow-ups
+
+Each module registers:
+
+- route
+- navigation item
+- optional Home widget
+
+If the corresponding service manifest is unavailable:
+
+- the navigation item is hidden
+- the Home widget is hidden
+- the rest of the application continues working
+
+---
+
+# 5. Core User Flows
+
+# 5.1 Capture → Review → Save
+
+The main MVP workflow is:
+
+```text
+Capture
+   ↓
+Preview
+   ↓
+Extraction
+   ↓
+Customer matching
+   ↓
+Review
+   ↓
+User confirmation
+   ↓
+Orchestrated save
+   ↓
+Success
+```
+
+### Step 1: Capture
+
+The user types, dictates, or speaks into the Home capture box.
+
+The user presses:
+
+```text
+Process
+```
+
+### Step 2: Preview
+
+The web application sends:
+
+```http
+POST /api/interactions/preview
+```
+
+The Gateway forwards the request to:
+
+```text
+interaction-service
+```
+
+### Step 3: Extraction
+
+The interaction service calls:
+
+```text
+extraction-service
+```
+
+The extraction service returns structured fields and confidence information.
+
+### Step 4: Customer matching
+
+The interaction service sends the extracted customer information to:
+
+```text
+customer-service
+```
+
+The customer service returns possible existing customer matches.
+
+### Step 5: Review
+
+The interaction service returns a draft.
+
+No CRM data is written during preview.
+
+The UI displays the review card.
+
+### Step 6: User confirmation
+
+The user:
+
+- edits incorrect fields
+- resolves uncertain fields
+- confirms customer selection
+- presses Save
+
+### Step 7: Confirm
+
+The web application calls:
+
+```http
+POST /api/interactions/confirm
+```
+
+with an idempotency key.
+
+### Step 8: Save
+
+The interaction service orchestrates the required service calls.
+
+### Step 9: Success
+
+The UI displays a short success message and links to the created:
+
+- customer
+- deal
+- follow-up
+
+where applicable.
+
+---
+
+# 5.2 Orchestrated Save
+
+Because each service owns a separate database, a single SQL transaction cannot cover the entire save.
+
+The interaction service therefore acts as the orchestrator.
+
+The sequence is:
+
+```text
+1. Create interaction as pending
+             ↓
+2. Create or link customer
+             ↓
+3. Create/update deal
+             ↓
+4. Create follow-up
+             ↓
+5. Mark interaction as saved
+```
+
+Not every interaction requires every step.
+
+For example:
+
+```text
+No deal information
+    ↓
+Skip deal creation
+```
+
+---
+
+## Failure handling
+
+If a later step fails:
+
+```text
+Interaction
+     ↓
+Customer created
+     ↓
+Deal creation fails
+```
+
+The interaction service must compensate by deleting records that were created by the current save attempt.
+
+The interaction is then marked:
+
+```text
+failed
+```
+
+The error is returned to the client.
+
+---
+
+# 5.3 Idempotency
+
+Every create operation involved in the orchestrated save must carry:
+
+```http
+Idempotency-Key: <key>
+```
+
+Repeated requests using the same key must not create duplicate records.
+
+Compensating deletes may only affect records created under the same idempotency key.
+
+---
+
+# 5.4 Home aggregation
+
+The Gateway calls:
+
+```text
+customer-service
+deal-service
+followup-service
+```
+
+in parallel.
+
+The Gateway returns a combined Home payload.
+
+If one service is unavailable:
+
+```text
+Customer widget: available
+Deal widget: unavailable
+Follow-up widget: available
+```
+
+The rest of Home must continue rendering.
+
+---
+
+# 6. Functional Requirements
+
+Priority levels:
+
+- **M** = Must have
+- **S** = Should have
+- **C** = Could have
+
+Only MVP requirements are included in the implementation scope.
+
+---
+
+# 6.1 Extraction Service
+
+**Port:** `4001`
+
+**State:** Stateless
+
+**Purpose:** Convert natural-language text into structured CRM fields.
+
+## EX-1
+
+The service must expose:
+
+```http
+POST /extract
+```
+
+Request:
+
+```json
+{
+  "text": "Met Rakesh from ABC Industries. They need 500 units. Follow up next Monday.",
+  "today": "2026-11-30",
+  "timezone": "Asia/Kolkata"
+}
+```
+
+`today` and `timezone` are optional.
+
+Default timezone:
+
+```text
+Asia/Kolkata
+```
+
+## EX-2
+
+The extraction service must support:
+
+- customer name
+- company
+- phone
+- product
+- quantity
+- deal value
+- delivery date
+- follow-up date
+- follow-up action
+- deal stage
+- interaction type
+- one-line summary
+
+Deal stage must only be extracted when explicitly stated.
+
+## EX-3
+
+Every extracted field must contain:
+
+```text
+value
+confidence
+text span
+```
+
+Confidence values:
+
+```text
+certain
+check
+missing
+```
+
+Example:
+
+```json
+{
+  "value": "15 December 2026",
+  "confidence": "check",
+  "span": "by the 15th"
+}
+```
+
+## EX-4
+
+The extraction engine must support common patterns in:
+
+- English
+- Hinglish
+- Devanagari Hindi
+
+Examples include:
+
+```text
+lakh
+hazaar
+kal
+parso
+agle Monday
+agle hafte
+फॉलो अप
+```
+
+Coverage is best effort and must be documented.
+
+## EX-5
+
+Money expressions must be understood.
+
+Examples:
+
+```text
+2 lakh
+₹2,00,000
+2L
+50 hazaar
+1.5 crore
+```
+
+The system must resolve monetary values consistently.
+
+Quantity must never be confused with deal value.
+
+## EX-6
+
+The system must understand common date expressions:
+
+```text
+today
+tomorrow
+kal
+parso
+Monday
+next Monday
+agle Monday
+next week
+agle hafte
+15th
+5 December
+```
+
+Dates are resolved relative to `today`.
+
+## EX-7
+
+Delivery and follow-up dates are separate.
+
+Delivery indicators include:
+
+```text
+deliver
+delivery
+before
+by
+dispatch
+```
+
+Follow-up indicators include:
+
+```text
+follow up
+call
+remind
+meet
+```
+
+## EX-8
+
+A bare day number such as:
+
+```text
+the 15th
+```
+
+must resolve to the next upcoming 15th.
+
+It must always receive:
+
+```text
+confidence = check
+```
+
+A bare weekday resolves to the nearest upcoming occurrence.
+
+For:
+
+```text
+next Monday
+agle Monday
+```
+
+the following week's Monday is intended.
+
+The UI must show both weekday and date.
+
+## EX-9
+
+Missing information must remain missing.
+
+For example:
+
+```json
+{
+  "product": {
+    "value": null,
+    "confidence": "missing"
+  }
+}
+```
+
+The system must never guess a product, value, or date.
+
+## EX-10
+
+The extraction implementation must use an extraction-provider interface.
+
+The MVP implementation is:
+
+```text
+ExtractionProvider
+        ↓
+RulesExtractionProvider
+```
+
+An optional LLM provider interface may exist architecturally, but it is **not part of the MVP implementation** and must not be required for the MVP to operate.
+
+---
+
+## Extraction response
+
+Example:
+
+```json
+{
+  "provider": "rules",
+  "fields": {
+    "customerName": {
+      "value": "Rakesh",
+      "confidence": "certain"
+    },
+    "company": {
+      "value": "ABC Industries",
+      "confidence": "certain"
+    },
+    "quantity": {
+      "value": 500,
+      "confidence": "certain"
+    },
+    "product": {
+      "value": null,
+      "confidence": "missing"
+    },
+    "dealValue": {
+      "value": 20000000,
+      "unit": "paise",
+      "confidence": "check"
+    },
+    "deliveryDate": {
+      "value": "2026-12-15",
+      "confidence": "check"
+    },
+    "followUpDate": {
+      "value": "2026-12-07",
+      "confidence": "certain"
+    }
+  }
+}
+```
+
+---
+
+# 6.2 Customer Service
+
+**Port:** `4002`
+
+**Owns:** Customer database
+
+## CU-1
+
+Support:
+
+- create
+- read
+- update
+- list
+
+Customer deletion must be implemented as soft archive.
+
+## CU-2
+
+Minimum create requirements:
+
+```text
+name
+AND
+(company OR phone)
+```
+
+Other fields are optional.
+
+## CU-3
+
+Search:
+
+```http
+GET /customers?q=
+```
+
+Search must cover:
+
+- name
+- company
+- phone
+
+Search must be case-insensitive.
+
+## CU-4
+
+Customer matching:
+
+```http
+POST /customers/match
+```
+
+The endpoint accepts extracted customer information and returns likely existing customers.
+
+Each match must contain a score.
+
+Example:
+
+```json
+{
+  "candidates": [
+    {
+      "id": "customer-id",
+      "name": "Rakesh",
+      "company": "ABC Industries",
+      "score": 0.94
+    }
+  ]
+}
+```
+
+The UI can then offer:
+
+```text
+Link existing
+```
+
+or:
+
+```text
+Create new
+```
+
+## CU-5
+
+Customer creation must support:
+
+```http
+Idempotency-Key
+```
+
+## CU-6
+
+Customer details should expose last interaction information through the Gateway.
+
+The customer service itself does not store this cross-service information.
+
+---
+
+# 6.3 Deal Service
+
+**Port:** `4003`
+
+**Owns:** Deal database
+
+## DE-1
+
+Deal fields:
+
+```text
+customerId
+product
+quantity
+value
+stage
+expectedDelivery
+```
+
+Product, quantity, value, and expected delivery are optional.
+
+## DE-2
+
+Supported stages:
+
+```text
+New Lead
+Contacted
+Negotiation
+Proposal Sent
+Won
+Lost
+```
+
+New deals default to:
+
+```text
+New Lead
+```
+
+unless the user explicitly states another stage.
+
+## DE-3
+
+Stage changes use:
+
+```http
+PATCH /deals/:id/stage
+```
+
+The service records the stage change time.
+
+## DE-4
+
+Deal filtering:
+
+```http
+GET /deals?customerId=&stage=
+```
+
+## DE-5
+
+Deal summary:
+
+```http
+GET /deals/summary
+```
+
+Returns:
+
+- open deal count
+- open pipeline value
+
+Open deals are deals whose stage is neither:
+
+```text
+Won
+Lost
+```
+
+## DE-6
+
+If the user appears to be adding information to an existing open deal for the same customer, the review card should offer:
+
+```text
+Update existing deal
+```
+
+or:
+
+```text
+Create new deal
+```
+
+---
+
+# 6.4 Follow-up Service
+
+**Port:** `4004`
+
+**Owns:** Follow-up database
+
+## FU-1
+
+Follow-up fields:
+
+```text
+title
+customerId
+dueDate
+priority
+status
+```
+
+Priority:
+
+```text
+Low
+Normal
+High
+```
+
+Status:
+
+```text
+Pending
+Done
+```
+
+## FU-2
+
+Overdue status is computed.
+
+A follow-up is overdue when:
+
+```text
+status = Pending
+AND
+dueDate < today
+```
+
+Overdue must not be stored as an independent database status.
+
+## FU-3
+
+Pending follow-ups:
+
+```http
+GET /followups?status=pending
+```
+
+## FU-4
+
+Complete a follow-up:
+
+```http
+PATCH /followups/:id/complete
+```
+
+The operation changes its status to:
+
+```text
+Done
+```
+
+## FU-5
+
+Calendar export:
+
+```http
+GET /followups/:id/ics
+```
+
+The endpoint returns a valid `.ics` file containing:
+
+- all-day event
+- title
+- customer name
+
+The MVP makes no claim of direct Google Calendar integration.
+
+## FU-6
+
+Follow-ups due today or overdue must appear:
+
+- in the Home Today list
+- as a badge on the Follow-ups tab
+
+---
+
+# 6.5 Interaction Service
+
+**Port:** `4005`
+
+**Owns:** Interaction history
+
+The interaction service is the main orchestration service.
+
+## IN-1
+
+Preview:
+
+```http
+POST /interactions/preview
+```
+
+The endpoint:
+
+1. receives transcript text
+2. calls extraction service
+3. calls customer matching
+4. returns a draft
+
+It must not write CRM data.
+
+## IN-2
+
+Confirm:
+
+```http
+POST /interactions/confirm
+```
+
+The endpoint performs the orchestrated save.
+
+It must be idempotent.
+
+## IN-3
+
+Each interaction stores:
+
+```text
+transcript
+final reviewed fields
+summary
+type
+timestamp
+status
+customer ID
+deal ID
+follow-up ID
+idempotency key
+```
+
+## IN-4
+
+Interaction history:
+
+```http
+GET /interactions?customerId=
+```
+
+Results must be newest first.
+
+## IN-5
+
+The service must reject confirmation when a field is still marked:
+
+```text
+check
+```
+
+and has not been acknowledged by the client.
+
+## IN-6
+
+Saving must fail clearly if a customer name cannot be determined.
+
+---
+
+# 6.6 Gateway
+
+**Port:** `3000`
+
+## GW-1
+
+The Gateway serves the production web build.
+
+Client-side routes must fall back to:
+
+```text
+index.html
+```
+
+## GW-2
+
+The Gateway routes:
+
+```text
+/api/customers
+/api/deals
+/api/followups
+/api/interactions
+/api/extract
+```
+
+to the corresponding services.
+
+## GW-3
+
+System health:
+
+```http
+GET /api/health
+```
+
+The response includes:
+
+- Gateway status
+- health of each service
+
+## GW-4
+
+Home aggregation:
+
+```http
+GET /api/home
+```
+
+The endpoint returns aggregated Home data with availability information for each widget.
+
+## GW-5
+
+Module discovery:
+
+```http
+GET /api/modules
+```
+
+Returns the manifests of reachable services.
+
+## GW-6
+
+The Gateway should validate request bodies and return a consistent error format:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Invalid request"
+  }
+}
+```
+
+---
+
+# 7. Data Model
+
+All IDs are UUID strings.
+
+Money is stored as integer paise.
+
+Example:
+
+```text
+₹2,00,000
+```
+
+is stored as:
+
+```text
+20000000
+```
+
+This avoids floating-point errors.
+
+Dates use:
+
+```text
+YYYY-MM-DD
+```
+
+Timestamps use UTC ISO strings.
+
+The UI formats monetary values using Indian digit grouping.
+
+---
+
+# 7.1 Customer Database
+
+Table:
+
+```text
+customers
+```
+
+Columns:
+
+```text
+id
+name
+company
+phone
+email
+notes
+archived
+created_at
+```
+
+---
+
+# 7.2 Deal Database
+
+Table:
+
+```text
+deals
+```
+
+Columns:
+
+```text
+id
+customer_id
+product
+quantity
+value_paise
+stage
+expected_delivery
+stage_changed_at
+created_at
+```
+
+---
+
+# 7.3 Follow-up Database
+
+Table:
+
+```text
+followups
+```
+
+Columns:
+
+```text
+id
+customer_id
+title
+due_date
+priority
+status
+completed_at
+created_at
+```
+
+---
+
+# 7.4 Interaction Database
+
+Table:
+
+```text
+interactions
+```
+
+Columns:
+
+```text
+id
+customer_id
+deal_id
+followup_id
+transcript
+summary
+type
+fields_json
+status
+idempotency_key
+created_at
+```
+
+---
+
+# 7.5 Idempotency
+
+The owning service may maintain:
+
+```text
+idempotency_keys
+```
+
+with:
+
+```text
+key
+resource_id
+created_at
+```
+
+---
+
+# 7.6 Cross-service references
+
+These fields:
+
+```text
+customer_id
+deal_id
+followup_id
+```
+
+are plain references.
+
+They are not database foreign keys across services.
+
+Display names must not be copied between services.
+
+For example, the deal service stores:
+
+```text
+customer_id
+```
+
+not:
+
+```text
+customer_name
+customer_company
+```
+
+The Gateway or web application joins this information at read time.
+
+---
+
+# 7.7 Demo seed data
+
+The MVP must include five demo customers:
+
+| Customer | Company |
+|---|---|
+| Rakesh | ABC Industries |
+| Rahul | Sharma Distributors |
+| Amit | Gupta Enterprises |
+| Priya | Metro Wholesale |
+| Neha | Sunrise Traders |
+
+The services must also contain a small number of:
+
+- deals
+- follow-ups
+- historical interactions
+
+The IDs must be fixed in:
+
+```text
+contracts/seed-ids.md
+```
+
+so references remain consistent between services.
+
+---
+
+# 8. UX Requirements
+
+# 8.1 Visual Language
+
+The UI should be:
+
+- light
+- calm
+- simple
+- responsive
+- voice-oriented
+
+Visual requirements:
+
+- deep forest green as the primary brand colour
+- neutral grey surfaces
+- white cards
+- thin borders
+- very soft shadows
+- one primary typeface such as Inter or system UI
+- three everyday text sizes
+- generous spacing
+
+Colour semantics:
+
+```text
+Amber = needs checking
+Red   = overdue
+```
+
+No unnecessary accent colours.
+
+Logo:
+
+```text
+Voice-wave mark + Yamal
+```
+
+Desktop:
+
+```text
+Left icon rail
+```
+
+Mobile:
+
+```text
+Bottom tab bar
+```
+
+---
+
+# 8.2 Home Screen
+
+Home is the primary screen.
+
+It contains:
+
+### Greeting
+
+A simple greeting.
+
+### Capture box
+
+Placeholder:
+
+```text
+Tell Yamal what happened…
+```
+
+Controls:
+
+- microphone button
+- Process button
+
+The capture input must be a standard textarea.
+
+This ensures that system-level dictation works without special integration.
+
+### Example chips
+
+Three tappable example prompts should be visible.
+
+### Statistics
+
+Three small stat chips:
+
+```text
+Open deals
+Pipeline value
+Overdue
+```
+
+### Today list
+
+Show up to five follow-ups that are:
+
+- due today
+- overdue
+
+Each item has a checkbox.
+
+Home must not contain:
+
+- charts
+- activity feeds
+- unnecessary dashboards
+- large tables
+
+---
+
+# 8.3 Review Card
+
+The review card appears as:
+
+- modal on desktop
+- bottom sheet on mobile
+
+The default visible fields are exactly five:
+
+```text
+Customer
+Order
+Value
+Deliver by
+Follow up
+```
+
+---
+
+## Customer
+
+Shows:
+
+```text
+Customer name
+Company
+```
+
+The UI should clearly communicate whether the system will:
+
+```text
+Link existing customer
+```
+
+or:
+
+```text
+Create new customer
+```
+
+The user can change this choice.
+
+---
+
+## Order
+
+Shows:
+
+```text
+Quantity
+Product
+```
+
+---
+
+## Value
+
+Shows the extracted deal value.
+
+If no value was present:
+
+```text
+Missing
+```
+
+It must not be guessed.
+
+---
+
+## Deliver by
+
+Shows the delivery date.
+
+If ambiguous, the row is flagged.
+
+Example:
+
+```text
+Which month?
+Showing 15 Dec
+```
+
+---
+
+## Follow up
+
+Shows:
+
+```text
+Follow-up date
+Follow-up action
+```
+
+---
+
+# 8.4 Review-card confidence
+
+Uncertain or missing fields display:
+
+```text
+Amber indicator
+```
+
+and a short reason.
+
+Examples:
+
+```text
+Which month?
+```
+
+or:
+
+```text
+Missing
+```
+
+The Save button must remain disabled until all required amber fields have been resolved.
+
+---
+
+# 8.5 More Details
+
+The following fields appear under:
+
+```text
+More details
+```
+
+- phone
+- deal stage
+- interaction type
+- summary
+- original transcript
+
+This prevents the review card from becoming a large CRM form.
+
+---
+
+# 8.6 Review actions
+
+Primary:
+
+```text
+Save
+```
+
+Secondary:
+
+```text
+Cancel
+```
+
+Editing occurs inline.
+
+There is no separate Edit mode.
+
+---
+
+# 8.7 Customers Screen
+
+The Customers screen contains:
+
+### Search
+
+Search by:
+
+- name
+- company
+- phone
+
+### List
+
+Each customer shows:
+
+```text
+Name
+Company
+Last contacted
+```
+
+### Detail
+
+Header:
+
+```text
+Name
+Company
+Phone
+```
+
+Tabs:
+
+```text
+Activity
+Deals
+Follow-ups
+```
+
+### Add customer
+
+Minimal form:
+
+```text
+Name
+Company
+```
+
+More details:
+
+```text
+Phone
+Email
+Notes
+```
+
+---
+
+# 8.8 Deals Screen
+
+Deals are grouped by stage.
+
+Supported stages:
+
+```text
+New Lead
+Contacted
+Negotiation
+Proposal Sent
+Won
+Lost
+```
+
+Each row shows:
+
+```text
+Customer
+Value
+Stage
+```
+
+Stage can be changed through a dropdown.
+
+Tapping a deal reveals:
+
+```text
+Product
+Quantity
+Delivery date
+```
+
+---
+
+# 8.9 Follow-ups Screen
+
+The screen uses a segmented control:
+
+```text
+Pending | Overdue | Done
+```
+
+Each row contains:
+
+```text
+Checkbox
+Title
+Customer
+Due date
+```
+
+A row menu contains:
+
+```text
+Add to calendar (.ics)
+```
+
+---
+
+# 8.10 Interaction Rules
+
+## Empty states
+
+Every empty state must have one clear action.
+
+Example:
+
+```text
+No follow-ups yet.
+Log an interaction to create one.
+```
+
+## Loading
+
+Use skeleton loading.
+
+Do not display blank pages with large spinners.
+
+## Errors
+
+Errors must use plain language.
+
+Every recoverable error should provide:
+
+```text
+Retry
+```
+
+## Touch targets
+
+Minimum:
+
+```text
+44px
+```
+
+## Accessibility
+
+Contrast must meet:
+
+```text
+WCAG AA
+```
+
+## Microphone
+
+The Web Speech microphone button appears only when browser support is available.
+
+If unsupported, show a short hint that the user can:
+
+- type
+- use system dictation
+- use Wispr Flow
+
+---
+
+# 9. Non-functional Requirements
+
+## NF-1 Startup
+
+From a fresh clone:
+
+```powershell
+docker compose up --build
+```
+
+must start the complete MVP.
+
+No `.env` file should be required.
+
+No API keys should be required.
+
+---
+
+## NF-2 Data persistence
+
+Data must survive container restarts.
+
+Each data-owning service must use its own named Docker volume.
+
+---
+
+## NF-3 Performance
+
+Extraction:
+
+```text
+< 300 ms
+```
+
+for a typical paragraph.
+
+Home:
+
+```text
+< 2 seconds
+```
+
+on a local run.
+
+---
+
+## NF-4 Health checks
+
+Every service must have a Docker health check.
+
+The Gateway must be able to start even if other services are still booting.
+
+Unavailable services should appear as unavailable rather than preventing the whole application from starting.
+
+---
+
+## NF-5 Input and database safety
+
+All inputs must be validated for:
+
+- type
+- length
+- allowed values
+
+SQL queries must use parameterized queries.
+
+---
+
+## NF-6 Authentication
+
+The MVP has no authentication.
+
+It is a single-user demo.
+
+This limitation must be documented.
+
+The Gateway is the intended future location for authentication.
+
+---
+
+## NF-7 Logging
+
+Logs must use structured JSON.
+
+A request ID must be passed between services.
+
+Example:
+
+```text
+Gateway
+  requestId: abc123
+       ↓
+Interaction
+  requestId: abc123
+       ↓
+Customer
+  requestId: abc123
+```
+
+---
+
+## NF-8 Test performance
+
+Each service's test suite should complete in:
+
+```text
+< 30 seconds
+```
+
+---
+
+# 10. Repository Layout
+
+```text
+yamal/
+│
+├── docker-compose.yml
+├── .env.example
+├── README.md
+│
+├── contracts/
+│   ├── gateway.openapi.yaml
+│   ├── extraction.openapi.yaml
+│   ├── customer.openapi.yaml
+│   ├── deal.openapi.yaml
+│   ├── followup.openapi.yaml
+│   ├── interaction.openapi.yaml
+│   ├── examples/
+│   └── seed-ids.md
+│
+├── gateway/
+│   ├── package.json
+│   ├── Dockerfile
+│   ├── README.md
+│   └── tests/
+│
+├── web/
+│   ├── package.json
+│   ├── Dockerfile
+│   ├── README.md
+│   ├── tests/
+│   │
+│   ├── core/
+│   ├── capture/
+│   ├── customers/
+│   ├── deals/
+│   └── followups/
+│
+├── services/
+│   │
+│   ├── extraction/
+│   │   ├── package.json
+│   │   ├── Dockerfile
+│   │   ├── README.md
+│   │   └── tests/
+│   │
+│   ├── customer/
+│   │   ├── package.json
+│   │   ├── Dockerfile
+│   │   ├── README.md
+│   │   └── tests/
+│   │
+│   ├── deal/
+│   │   ├── package.json
+│   │   ├── Dockerfile
+│   │   ├── README.md
+│   │   └── tests/
+│   │
+│   ├── followup/
+│   │   ├── package.json
+│   │   ├── Dockerfile
+│   │   ├── README.md
+│   │   └── tests/
+│   │
+│   └── interaction/
+│       ├── package.json
+│       ├── Dockerfile
+│       ├── README.md
+│       └── tests/
+│
+└── docs/
+    ├── SRS.md
+    └── demo-script.md
+```
+
+Every service, Gateway, and web application must contain its own:
+
+```text
+package.json
+Dockerfile
+README.md
+tests
+```
+
+---
+
+# 11. Testing and Acceptance
+
+# 11.1 Automated Tests
+
+## Extraction tests
+
+Must cover:
+
+- money phrases
+- quantity versus value
+- all supported date expressions
+- `today`
+- `tomorrow`
+- `kal`
+- `parso`
+- weekdays
+- next/agle weekday
+- day numbers
+- delivery versus follow-up
+- missing fields
+- English
+- Hinglish
+- Hindi/Devanagari examples
+
+---
+
+## Customer tests
+
+Must cover:
+
+- search
+- match scoring
+- customer creation
+- idempotent creation
+- duplicate matching
+
+---
+
+## Deal tests
+
+Must cover:
+
+- deal creation
+- default stage
+- stage changes
+- deal filtering
+- summary
+- open pipeline calculation
+
+---
+
+## Follow-up tests
+
+Must cover:
+
+- creation
+- overdue calculation
+- completion
+- pending filtering
+- valid `.ics` generation
+
+---
+
+## Interaction tests
+
+Must cover:
+
+### Preview
+
+Preview must not write data.
+
+### Confirm
+
+Confirm must create:
+
+- customer
+- deal
+- follow-up
+
+when applicable.
+
+### Failure
+
+If a later save step fails, earlier records created by the same save operation must be compensated.
+
+### Idempotency
+
+Repeating a confirm request with the same key must not create duplicates.
+
+---
+
+## Contract tests
+
+Every unit must be tested against its OpenAPI contract.
+
+---
+
+# 11.2 MVP Demo Acceptance Script
+
+The MVP is accepted when the following works from a fresh clone.
+
+## Step 1
+
+Run:
+
+```bash
+docker compose up --build
+```
+
+## Step 2
+
+Open:
+
+```text
+http://localhost:3000
+```
+
+The Home screen must display seeded data.
+
+## Step 3
+
+Select the Rakesh example chip.
+
+Press:
+
+```text
+Process
+```
+
+## Step 4
+
+The review card must show:
+
+```text
+Customer: Rakesh
+Company: ABC Industries
+Quantity: 500
+```
+
+The delivery date should be flagged amber if the input contains an ambiguous day-only date.
+
+Follow-up should show the next Monday.
+
+Value must be shown as:
+
+```text
+Missing
+```
+
+if the input does not mention a value.
+
+## Step 5
+
+Resolve the amber fields.
+
+Press:
+
+```text
+Save
+```
+
+A success toast must appear.
+
+## Step 6
+
+Home should update:
+
+- statistics
+- Today list where applicable
+
+## Step 7
+
+Navigate to Customers.
+
+Rakesh should show the new interaction.
+
+## Step 8
+
+Navigate to Deals.
+
+The newly created deal should appear.
+
+## Step 9
+
+Navigate to Follow-ups.
+
+The new task should appear.
+
+Its `.ics` file must be downloadable.
+
+## Step 10
+
+Run:
+
+```bash
+docker compose restart
+```
+
+Data must remain available.
+
+## Step 11
+
+Stop one service, for example:
+
+```text
+deal-service
+```
+
+Home and Customers must continue working.
+
+The Deals widget must show:
+
+```text
+Unavailable
+```
+
+---
+
+# 12. Parallel Development Plan
+
+The architecture exists specifically so multiple people or development agents can work independently.
+
+The central rule is:
+
+> Contracts are the dependency boundary.
+
+A developer working on one unit should not need another developer's source code.
+
+---
+
+# 12.1 Work Package 1: Platform
+
+**Owner folders:**
+
+```text
+gateway/
+docker-compose.yml
+contracts/
+```
+
+### Delivers
+
+- Gateway
+- Docker Compose
+- routing
+- health aggregation
+- contract templates
+- module discovery
+- CI/test setup
+
+### Dependencies
+
+None.
+
+This work starts first.
+
+---
+
+# 12.2 Work Package 2: Web Shell
+
+**Owner:**
+
+```text
+web/
+```
+
+### Delivers
+
+- application shell
+- design tokens
+- layout
+- navigation
+- module registry
+- mock API
+
+The web shell depends only on API contracts.
+
+Mock Service Worker or equivalent contract-based mocks can be used.
+
+---
+
+# 12.3 Work Package 3: Capture UI
+
+**Owner:**
+
+```text
+web/capture/
+```
+
+### Delivers
+
+- Home capture box
+- microphone button
+- example chips
+- Process action
+- review card
+- inline editing
+- confidence indicators
+- Save/Cancel actions
+
+### Depends on
+
+- interaction contract
+- extraction contract
+
+It can initially run against mocks.
+
+---
+
+# 12.4 Work Package 4: Extraction
+
+**Owner:**
+
+```text
+services/extraction/
+```
+
+### Delivers
+
+- rule engine
+- customer extraction
+- money parsing
+- date parsing
+- delivery/follow-up detection
+- confidence logic
+- multilingual patterns
+- tests
+
+### Dependencies
+
+None.
+
+---
+
+# 12.5 Work Package 5: Customers
+
+**Owner:**
+
+```text
+services/customer/
+web/customers/
+```
+
+### Delivers
+
+- customer service
+- customer database
+- search
+- duplicate matching
+- customer UI
+
+### Dependencies
+
+Contracts only.
+
+---
+
+# 12.6 Work Package 6: Deals
+
+**Owner:**
+
+```text
+services/deal/
+web/deals/
+```
+
+### Delivers
+
+- deal service
+- deal database
+- stage changes
+- deal filtering
+- summary
+- deal UI
+
+### Dependencies
+
+Contracts only.
+
+---
+
+# 12.7 Work Package 7: Follow-ups
+
+**Owner:**
+
+```text
+services/followup/
+web/followups/
+```
+
+### Delivers
+
+- follow-up service
+- follow-up database
+- overdue calculation
+- completion
+- `.ics`
+- Follow-up UI
+
+### Dependencies
+
+Contracts only.
+
+---
+
+# 12.8 Work Package 8: Interactions
+
+**Owner:**
+
+```text
+services/interaction/
+```
+
+### Delivers
+
+- preview
+- extraction orchestration
+- customer matching
+- confirm
+- save orchestration
+- compensation
+- idempotency
+- interaction history
+
+### Dependencies
+
+Contracts for:
+
+```text
+Extraction
+Customer
+Deal
+Follow-up
+```
+
+This service must initially use stubs where necessary.
+
+---
+
+# 12.9 Integration Order
+
+The development order is:
+
+```text
+Day 1
+  ↓
+Freeze contracts
+  ↓
+Build units independently against mocks/stubs
+  ↓
+Run individual contract tests
+  ↓
+Merge services into Docker Compose
+  ↓
+Run integration tests
+  ↓
+Run demo acceptance script
+```
+
+After the contract freeze, any contract change requires agreement from the owners of both affected sides.
+
+---
+
+# 13. MVP Out of Scope
+
+The following features are explicitly **not part of the MVP**:
+
+## Authentication
+
+No:
+
+- user accounts
+- login
+- roles
+- permissions
+
+## Multi-tenancy
+
+No:
+
+- organizations
+- teams
+- tenant isolation
+
+## Calendar integrations
+
+No:
+
+- Google Calendar synchronization
+- Outlook Calendar synchronization
+- calendar APIs
+
+The MVP only provides `.ics` export.
+
+## Notifications
+
+No:
+
+- WhatsApp reminders
+- push notifications
+- SMS
+- external reminder services
+
+## Pipeline visualization
+
+No:
+
+- Kanban drag-and-drop
+- advanced pipeline visualization
+
+Deals use a grouped list and stage dropdown.
+
+## Analytics
+
+No:
+
+- charts
+- Recharts
+- analytics dashboard
+- advanced reporting
+
+The Home screen only has three stat chips and a Today list.
+
+## Language selector
+
+There is no manual language selector.
+
+The extraction engine simply handles supported English, Hinglish, and Hindi patterns.
+
+## LLM extraction
+
+The MVP does not require or implement an LLM extraction provider.
+
+The extraction system uses rules.
+
+## Attachments
+
+No:
+
+- files
+- images
+- documents
+- voice recordings as stored attachments
+
+## Import/export
+
+No CRM data import/export.
+
+The `.ics` export for follow-ups is the exception.
+
+## Offline mode
+
+No offline synchronization or offline-first operation.
+
+## Message broker
+
+No:
+
+- Kafka
+- RabbitMQ
+- event bus
+- asynchronous message broker
+
+---
+
+# 14. Risks and MVP Decisions
+
+| Risk / Decision | MVP Handling |
+|---|---|
+| Distributed save can leave partial data | Orchestrated save, compensation, idempotency |
+| Multiple containers increase build time | Small Dockerfiles and shared base approach |
+| Rule extraction misses unusual language | Flag uncertainty and let user edit |
+| Judges expect one application | Docker Compose provides one command and one public port |
+| Seed IDs diverge | Fixed IDs in `contracts/seed-ids.md` and contract tests |
+| REST may eventually need events | Keep interaction service as orchestration boundary |
+| SQLite may not scale | Keep database ownership isolated so services can migrate independently later |
+
+---
+
+# 14.1 Distributed Save Decision
+
+The MVP deliberately does not attempt a distributed transaction system.
+
+Instead:
+
+```text
+Interaction Service
+        |
+        +--> Customer
+        |
+        +--> Deal
+        |
+        +--> Follow-up
+```
+
+The interaction service tracks what was created and compensates when necessary.
+
+This keeps the MVP understandable and lightweight.
+
+---
+
+# 14.2 Database Decision
+
+Each service owns SQLite.
+
+This provides:
+
+- zero configuration
+- independent development
+- clear ownership
+- easy local testing
+- independent migration path later
+
+No service may directly access another service's database.
+
+---
+
+# 14.3 REST Decision
+
+Synchronous REST is used in the MVP.
+
+A message broker is deliberately excluded.
+
+This keeps the system:
+
+- easier to build
+- easier to debug
+- easier to demonstrate
+- easier to run locally
+
+---
+
+# 15. Open MVP Decisions
+
+The following decisions remain to be confirmed during implementation.
+
+## 15.1 Value on review card
+
+Question:
+
+Should Value appear on the review card when it was not mentioned?
+
+### Proposed MVP decision
+
+Yes.
+
+Value should always be visible.
+
+When not mentioned:
+
+```text
+Value
+Missing
+```
+
+This is preferred because deal value drives the pipeline.
+
+---
+
+## 15.2 Manual Add Deal
+
+Question:
+
+Should the Deals screen contain a manual:
+
+```text
+Add deal
+```
+
+button?
+
+### Proposed MVP decision
+
+No.
+
+The primary deal-entry mechanism is voice/text capture.
+
+The Deals screen supports:
+
+- viewing
+- filtering
+- stage editing
+
+New deals are created through the capture workflow.
+
+---
+
+## 15.3 Default deal stage
+
+Question:
+
+If no deal stage is spoken, should a new deal default to:
+
+```text
+New Lead
+```
+
+or:
+
+```text
+Contacted
+```
+
+### Proposed MVP decision
+
+Use:
+
+```text
+New Lead
+```
+
+unless the user explicitly states another stage.
+
+---
+
+# 16. Final MVP Definition
+
+Yamal MVP is complete when the following complete loop works:
+
+```text
+User
+  |
+  | speaks / dictates / types
+  v
+Home Capture
+  |
+  v
+Gateway
+  |
+  v
+Interaction Preview
+  |
+  +------> Extraction
+  |
+  +------> Customer Match
+  |
+  v
+Review Card
+  |
+  | user resolves uncertain fields
+  v
+Save
+  |
+  v
+Interaction Orchestrator
+  |
+  +------> Customer
+  |
+  +------> Deal
+  |
+  +------> Follow-up
+  |
+  v
+Interaction Saved
+  |
+  v
+Home / Customers / Deals / Follow-ups
+```
+
+The MVP must provide:
+
+- natural-language CRM capture
+- rule-based extraction
+- English/Hinglish/Hindi pattern support
+- customer matching
+- customer creation
+- deal creation
+- deal stage management
+- follow-up creation
+- overdue follow-ups
+- `.ics` export
+- interaction history
+- review-before-save workflow
+- confidence/uncertainty handling
+- idempotent saves
+- compensation on failed saves
+- independent microservices
+- independent databases
+- OpenAPI contracts
+- Docker Compose deployment
+- seeded demo data
+- graceful service failure
+- minimal voice-first UI
+
+The MVP deliberately does **not** include:
+
+- LLM extraction
+- external AI APIs
+- authentication
+- multi-user accounts
+- Google Calendar integration
+- WhatsApp
+- push notifications
+- charts
+- Kanban
+- offline mode
+- message brokers
+- CRM import/export
+- attachments
+
+The final MVP should feel like **one simple voice-first CRM application** to the user, while internally remaining a collection of independent services that can be developed and tested in parallel.

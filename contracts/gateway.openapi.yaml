@@ -1,0 +1,93 @@
+openapi: 3.0.3
+info:
+  title: Yamal Gateway API
+  version: 0.1.0
+servers:
+  - url: http://localhost:3000
+paths:
+  /api/health:
+    get:
+      summary: Return gateway and service health
+      responses:
+        "200":
+          description: Gateway remains healthy when a service is unavailable
+          content:
+            application/json:
+              example:
+                status: ok
+                unit: gateway
+                services:
+                  customer: { status: ok, unit: customer-service, version: 0.1.0 }
+                  deal: { status: unavailable }
+  /api/home:
+    get:
+      summary: Aggregate Home widgets independently
+      responses:
+        "200":
+          description: Each widget indicates its own service availability
+          content:
+            application/json:
+              example:
+                statistics: { openDeals: null, pipelineValuePaise: null, overdue: 1 }
+                widgets:
+                  customers: { available: true, data: [] }
+                  deals: { available: false, data: null }
+                  followups: { available: true, data: [] }
+  /api/modules:
+    get:
+      summary: List manifests for reachable services
+      responses:
+        "200":
+          description: Reachable service manifests
+          content:
+            application/json:
+              example:
+                modules:
+                  customer: { unit: customer-service, version: 0.1.0, basePath: /customers, capabilities: [customers, search, matching] }
+  /api/customers:
+    get:
+      summary: Proxy customer list and search
+      responses:
+        "200": { description: Customer list }
+    post:
+      summary: Proxy customer creation
+      responses:
+        "201": { description: Created customer }
+  /api/deals:
+    get:
+      summary: Proxy deal list and stage filters
+      responses:
+        "200": { description: Deal list }
+  /api/followups:
+    get:
+      summary: Proxy follow-up list and status filters
+      responses:
+        "200": { description: Follow-up list }
+  /api/followups/{id}/complete:
+    patch:
+      summary: Proxy follow-up completion
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Completed follow-up }
+  /api/followups/{id}/ics:
+    get:
+      summary: Proxy all-day calendar event download
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Calendar file
+          content:
+            text/calendar:
+              schema: { type: string }
+  /api/interactions/preview:
+    post:
+      summary: Proxy read-only capture preview
+      responses:
+        "200": { description: Review draft }
+  /api/interactions/confirm:
+    post:
+      summary: Proxy idempotent interaction confirmation
+      responses:
+        "201": { description: Saved interaction }

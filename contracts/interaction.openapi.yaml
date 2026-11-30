@@ -1,0 +1,97 @@
+openapi: 3.0.3
+info:
+  title: Yamal Interaction API
+  version: 0.1.0
+servers:
+  - url: http://interaction-service:4005
+paths:
+  /health:
+    get:
+      responses:
+        "200":
+          description: Service health
+          content:
+            application/json:
+              example: { status: ok, unit: interaction-service, version: 0.1.0 }
+  /manifest:
+    get:
+      responses:
+        "200":
+          description: Unit manifest
+          content:
+            application/json:
+              example: { unit: interaction-service, version: 0.1.0, basePath: /interactions, capabilities: [preview, confirm, history] }
+  /interactions/preview:
+    post:
+      summary: Preview extracted CRM fields without writing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, maxLength: 5000 }
+                today: { type: string, format: date }
+            example: { text: "Met Rakesh from ABC Industries; need 500 units, follow up next Monday.", today: "2026-11-30" }
+      responses:
+        "200":
+          description: Review draft
+          content:
+            application/json:
+              example:
+                transcript: "Met Rakesh from ABC Industries; need 500 units, follow up next Monday."
+                provider: rules
+                fields:
+                  customerName: { value: Rakesh, confidence: certain }
+                  company: { value: ABC Industries, confidence: certain }
+                  quantity: { value: 500, confidence: certain }
+                  dealValue: { value: null, confidence: missing }
+                  followUpDate: { value: "2026-12-07", confidence: certain }
+                candidates:
+                  - { id: 10000000-0000-4000-8000-000000000001, name: Rakesh, company: ABC Industries, score: 1.0 }
+                customerId: 10000000-0000-4000-8000-000000000001
+  /interactions/confirm:
+    post:
+      summary: Save a reviewed interaction idempotently
+      parameters:
+        - { in: header, name: Idempotency-Key, required: true, schema: { type: string, maxLength: 180 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transcript, fields]
+              properties:
+                transcript: { type: string, maxLength: 5000 }
+                customerId: { type: string, nullable: true }
+                acknowledgedFields: { type: array, items: { type: string } }
+                fields: { type: object }
+            example:
+              transcript: "Met Rakesh from ABC Industries; need 500 units, follow up next Monday."
+              customerId: 10000000-0000-4000-8000-000000000001
+              acknowledgedFields: []
+              fields:
+                customerName: { value: Rakesh, confidence: certain }
+                company: { value: ABC Industries, confidence: certain }
+                quantity: { value: 500, confidence: certain }
+                followUpDate: { value: "2026-12-07", confidence: certain }
+      responses:
+        "201":
+          description: Saved interaction and created resource IDs
+          content:
+            application/json:
+              example:
+                customerId: 10000000-0000-4000-8000-000000000001
+                dealId: 90000000-0000-4000-8000-000000000001
+                followupId: 70000000-0000-4000-8000-000000000001
+        "400": { description: Invalid or unacknowledged review fields }
+  /interactions:
+    get:
+      summary: List saved interactions, newest first
+      parameters:
+        - { in: query, name: customerId, schema: { type: string, maxLength: 100 } }
+      responses:
+        "200": { description: Interaction history }

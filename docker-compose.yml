@@ -1,0 +1,111 @@
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: 3000
+      EXTRACTION_URL: http://extraction:4001
+      CUSTOMER_URL: http://customer:4002
+      DEAL_URL: http://deal:4003
+      FOLLOWUP_URL: http://followup:4004
+      INTERACTION_URL: http://interaction:4005
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  extraction:
+    build:
+      context: .
+      dockerfile: services/extraction/Dockerfile
+    environment:
+      PORT: 4001
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  customer:
+    build:
+      context: .
+      dockerfile: services/customer/Dockerfile
+    environment:
+      PORT: 4002
+      DB_PATH: /data/customer.sqlite
+    volumes:
+      - customer-data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4002/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  deal:
+    build:
+      context: .
+      dockerfile: services/deal/Dockerfile
+    environment:
+      PORT: 4003
+      DB_PATH: /data/deal.sqlite
+    volumes:
+      - deal-data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4003/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  followup:
+    build:
+      context: .
+      dockerfile: services/followup/Dockerfile
+    environment:
+      PORT: 4004
+      DB_PATH: /data/followup.sqlite
+      CUSTOMER_URL: http://customer:4002
+    volumes:
+      - followup-data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4004/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  interaction:
+    build:
+      context: .
+      dockerfile: services/interaction/Dockerfile
+    environment:
+      PORT: 4005
+      DB_PATH: /data/interaction.sqlite
+      EXTRACTION_URL: http://extraction:4001
+      CUSTOMER_URL: http://customer:4002
+      DEAL_URL: http://deal:4003
+      FOLLOWUP_URL: http://followup:4004
+    volumes:
+      - interaction-data:/data
+    depends_on:
+      extraction:
+        condition: service_healthy
+      customer:
+        condition: service_healthy
+      deal:
+        condition: service_healthy
+      followup:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4005/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  customer-data:
+  deal-data:
+  followup-data:
+  interaction-data:

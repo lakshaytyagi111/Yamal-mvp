@@ -1,0 +1,18 @@
+{
+  "name": "yamal",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "gateway",
+    "web",
+    "services/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm test --workspaces --if-present",
+    "dev": "npm run dev --workspace @yamal/gateway",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}

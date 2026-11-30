@@ -1,0 +1,90 @@
+openapi: 3.0.3
+info:
+  title: Yamal Deal API
+  version: 0.1.0
+servers:
+  - url: http://deal-service:4003
+paths:
+  /health:
+    get:
+      responses:
+        "200":
+          description: Service health
+          content:
+            application/json:
+              example: { status: ok, unit: deal-service, version: 0.1.0 }
+  /manifest:
+    get:
+      responses:
+        "200":
+          description: Unit manifest
+          content:
+            application/json:
+              example: { unit: deal-service, version: 0.1.0, basePath: /deals, capabilities: [deals, stage-management, summary] }
+  /deals:
+    get:
+      summary: List deals with optional customer and stage filters
+      parameters:
+        - { in: query, name: customerId, schema: { type: string, maxLength: 100 } }
+        - { in: query, name: stage, schema: { type: string, enum: [New Lead, Contacted, Negotiation, Proposal Sent, Won, Lost] } }
+      responses:
+        "200":
+          description: Deal list
+          content:
+            application/json:
+              example:
+                deals:
+                  - { id: 20000000-0000-4000-8000-000000000001, customer_id: 10000000-0000-4000-8000-000000000001, product: Industrial valves, quantity: 120, value_paise: 42000000, stage: Negotiation }
+    post:
+      summary: Create a deal (money is integer paise)
+      parameters:
+        - { in: header, name: Idempotency-Key, schema: { type: string, maxLength: 200 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customerId]
+              properties:
+                customerId: { type: string }
+                product: { type: string, maxLength: 200 }
+                quantity: { type: integer, minimum: 0 }
+                value: { type: integer, minimum: 0, description: Value in paise }
+                stage: { type: string, enum: [New Lead, Contacted, Negotiation, Proposal Sent, Won, Lost] }
+                expectedDelivery: { type: string, format: date }
+            example:
+              customerId: 10000000-0000-4000-8000-000000000001
+              product: Industrial valves
+              quantity: 500
+              value: 20000000
+              stage: New Lead
+              expectedDelivery: "2026-12-15"
+      responses:
+        "201":
+          description: Created deal
+          content:
+            application/json:
+              example:
+                deal: { id: 99999999-0000-4000-8000-000000000001, customer_id: 10000000-0000-4000-8000-000000000001, value_paise: 20000000, stage: New Lead }
+  /deals/summary:
+    get:
+      summary: Return open deal count and pipeline value
+      responses:
+        "200":
+          description: Open deals exclude Won and Lost
+          content:
+            application/json:
+              example: { openCount: 2, pipelineValuePaise: 62000000 }
+  /deals/{id}/stage:
+    patch:
+      summary: Change a deal stage
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example: { stage: Negotiation }
+      responses:
+        "200": { description: Deal with updated stage and timestamp }

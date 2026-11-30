@@ -1,0 +1,18 @@
+{
+  "transcript": "Met Rakesh from ABC Industries, they need 500 units, follow up next Monday.",
+  "customerId": "10000000-0000-4000-8000-000000000001",
+  "acknowledgedFields": [],
+  "fields": {
+    "customerName": { "value": "Rakesh", "confidence": "certain" },
+    "company": { "value": "ABC Industries", "confidence": "certain" },
+    "quantity": { "value": 500, "confidence": "certain" },
+    "product": { "value": null, "confidence": "missing" },
+    "dealValue": { "value": null, "confidence": "missing" },
+    "deliveryDate": { "value": null, "confidence": "missing" },
+    "followUpDate": { "value": "2026-12-07", "confidence": "certain" },
+    "followUpAction": { "value": "follow up", "confidence": "certain" },
+    "dealStage": { "value": null, "confidence": "missing" },
+    "interactionType": { "value": "note", "confidence": "certain" },
+    "summary": { "value": "Met Rakesh from ABC Industries, they need 500 units, follow up next Monday.", "confidence": "certain" }
+  }
+}
